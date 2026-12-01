@@ -45,40 +45,20 @@ jobs:
           cp -r native/res/. android/app/src/main/res/
           python3 native/patch_android.py
 
-      - name: Thay icon app (neu co file icon.png o thu muc goc repo)
+      - name: Thay icon app
         run: |
-          if [ -f icon.png ]; then
-            pip install pillow
-            cp icon.png "$APP_DIR/icon.png"
-            cd "$APP_DIR"
-            python3 - <<'PY'
-          from PIL import Image, ImageDraw
-          src = Image.open('icon.png').convert('RGBA')
-          res = 'android/app/src/main/res'
-          legacy = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
-          adaptive = {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}
-          for d, s in legacy.items():
-              folder = f'{res}/mipmap-{d}'
-              sq = src.resize((s, s), Image.LANCZOS)
-              sq.save(f'{folder}/ic_launcher.png')
-              mask = Image.new('L', (s * 4, s * 4), 0)
-              ImageDraw.Draw(mask).ellipse((0, 0, s * 4 - 1, s * 4 - 1), fill=255)
-              mask = mask.resize((s, s), Image.LANCZOS)
-              rd = sq.copy(); rd.putalpha(mask)
-              rd.save(f'{folder}/ic_launcher_round.png')
-              a = adaptive[d]; inner = int(a * 0.66)
-              fg = Image.new('RGBA', (a, a), (0, 0, 0, 0))
-              fg.paste(src.resize((inner, inner), Image.LANCZOS), ((a - inner) // 2, (a - inner) // 2))
-              fg.save(f'{folder}/ic_launcher_foreground.png')
-          r, g, b, al = src.getpixel((2, 2))
-          col = '#%02X%02X%02X' % ((r, g, b) if al > 200 else (255, 255, 255))
-          open(f'{res}/values/ic_launcher_background.xml', 'w').write(
-              '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">' + col + '</color>\n</resources>\n')
-          print('Da thay icon, mau nen', col)
-          PY
-          else
-            echo "Khong co icon.png, giu icon mac dinh"
-          fi
+          cd "$APP_DIR"
+          SRC=""
+          if [ -f icon.png ]; then SRC="icon.png"
+          else SRC=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -iname 'icon*.png' | head -n1); fi
+          if [ -z "$SRC" ]; then echo "::warning::KHONG TIM THAY icon.png, giu icon mac dinh"; exit 0; fi
+          echo "Dung icon: $SRC"
+          pip install pillow numpy
+          python3 native/make_icon.py "$SRC"
+          echo "--- Kiem tra ket qua ---"
+          ls -la android/app/src/main/res/mipmap-xxxhdpi/
+          cat android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          grep -n "icon" android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
         run: |
