@@ -1,0 +1,92 @@
+name: Build APK from zip
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Giai nen file zip
+        run: |
+          Z=$(find . -maxdepth 1 -name '*.zip' | head -n1)
+          if [ -z "$Z" ]; then echo "Khong thay file .zip o thu muc goc repo"; exit 1; fi
+          mkdir -p /tmp/src
+          unzip -q "$Z" -d /tmp/src
+          P=$(dirname "$(find /tmp/src -maxdepth 3 -name package.json -not -path '*/node_modules/*' | head -n1)")
+          echo "APP_DIR=$P" >> "$GITHUB_ENV"
+
+      - name: Cai thu vien
+        run: cd "$APP_DIR" && npm install
+
+      - name: Tao du an Android
+        run: |
+          cd "$APP_DIR"
+          npx cap add android
+          npx cap sync android
+
+      - name: Ghep widget
+        run: |
+          cd "$APP_DIR"
+          cp -r native/java/. android/app/src/main/java/com/lichviet/app/
+          cp -r native/res/. android/app/src/main/res/
+          python3 native/patch_android.py
+
+      - name: Thay icon app (neu co file icon.png o thu muc goc repo)
+        run: |
+          if [ -f icon.png ]; then
+            pip install pillow
+            cp icon.png "$APP_DIR/icon.png"
+            cd "$APP_DIR"
+            python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          src = Image.open('icon.png').convert('RGBA')
+          res = 'android/app/src/main/res'
+          legacy = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          adaptive = {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}
+          for d, s in legacy.items():
+              folder = f'{res}/mipmap-{d}'
+              sq = src.resize((s, s), Image.LANCZOS)
+              sq.save(f'{folder}/ic_launcher.png')
+              mask = Image.new('L', (s * 4, s * 4), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, s * 4 - 1, s * 4 - 1), fill=255)
+              mask = mask.resize((s, s), Image.LANCZOS)
+              rd = sq.copy(); rd.putalpha(mask)
+              rd.save(f'{folder}/ic_launcher_round.png')
+              a = adaptive[d]; inner = int(a * 0.66)
+              fg = Image.new('RGBA', (a, a), (0, 0, 0, 0))
+              fg.paste(src.resize((inner, inner), Image.LANCZOS), ((a - inner) // 2, (a - inner) // 2))
+              fg.save(f'{folder}/ic_launcher_foreground.png')
+          r, g, b, al = src.getpixel((2, 2))
+          col = '#%02X%02X%02X' % ((r, g, b) if al > 200 else (255, 255, 255))
+          open(f'{res}/values/ic_launcher_background.xml', 'w').write(
+              '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">' + col + '</color>\n</resources>\n')
+          print('Da thay icon, mau nen', col)
+          PY
+          else
+            echo "Khong co icon.png, giu icon mac dinh"
+          fi
+
+      - name: Build APK
+        run: |
+          cd "$APP_DIR/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lich-viet-apk
+          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
